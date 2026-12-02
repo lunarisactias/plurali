@@ -270,6 +270,7 @@ fun CompanionEditScreen(nav: NavHostController, id: String) {
             }
             PermRow("Mural de avisos", null, p.notices) { p = p.copy(notices = it) }
             PermRow("Calendário", "Eventos que envolvem só membros escondidos não aparecem.", p.calendar) { p = p.copy(calendar = it) }
+            if (p.calendar) PermRow("Pode adicionar eventos", "O evento entra na agenda do sistema na hora, marcado com o nome do companion.", p.calendarAdd, indent = true) { p = p.copy(calendarAdd = it) }
             PermRow("Histórico de front", "Últimos 14 dias.", p.history) { p = p.copy(history = it) }
             PermRow("Plano de segurança", "Para ajudar numa crise: como acalmar e quem chamar.", p.safety) { p = p.copy(safety = it) }
             PermRow("Dados gerais do corpo", "Só os gerais. Dados sensíveis nunca são enviados.", p.body) { p = p.copy(body = it) }

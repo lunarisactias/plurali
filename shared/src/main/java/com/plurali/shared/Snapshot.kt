@@ -96,6 +96,7 @@ data class Snapshot(
     val body: List<SnapBody>? = null,
     val history: List<SnapHistory>? = null,
     val canMessage: Boolean = false,   // o companion pode mandar recados para o sistema
+    val canAddEvents: Boolean = false, // o companion pode pôr eventos na agenda do sistema
     val appearance: String? = null,    // tema de quem está no front (JSON da aparência), para o companion seguir
     val mediaKey: String? = null,      // chave das fotos (guardadas uma vez por sistema em shares/m-<id>)
     val push: String? = null,          // endereço ntfy do Plurali: o companion avisa por ele quando manda recado
@@ -157,6 +158,7 @@ data class Snapshot(
             o.put("body", JSONArray(l.map { JSONObject().put("section", it.section).put("label", it.label).put("value", it.value) }))
         }
         o.put("canMessage", canMessage)
+        o.put("canAddEvents", canAddEvents)
         appearance?.let { o.put("appearance", it) }
         mediaKey?.let { o.put("mediaKey", it) }
         push?.let { o.put("push", it) }
@@ -213,6 +215,7 @@ data class Snapshot(
                 body = o.list("body") { SnapBody(it.s("section"), it.s("label"), it.s("value")) },
                 history = o.list("history") { SnapHistory(it.s("name"), it.optLong("color"), it.optLong("start"), it.lN("end"), it.sN("personId")) },
                 canMessage = o.optBoolean("canMessage"),
+                canAddEvents = o.optBoolean("canAddEvents"),
                 appearance = o.sN("appearance"),
                 mediaKey = o.sN("mediaKey"),
                 push = o.sN("push"),
@@ -231,12 +234,28 @@ object Inbox {
     fun path(shareId: String, key: String, slot: Int) =
         "shares/in-" + ShareCrypto.sha256("plurali-inbox|$shareId|$key").take(32) + "-" + slot
 
-    data class Msg(val id: String, val text: String, val time: Long)
+    /** Evento que o companion quer pôr na agenda do sistema. */
+    data class NewEvent(val title: String, val description: String, val start: Long, val end: Long?, val allDay: Boolean)
 
-    fun encode(l: List<Msg>): String = org.json.JSONArray(l.map { org.json.JSONObject().put("id", it.id).put("text", it.text).put("time", it.time) }).toString()
+    /** Recado. Com [event], é um pedido para adicionar na agenda; [text] é um resumo legível (versões antigas do Plurali mostram como recado). */
+    data class Msg(val id: String, val text: String, val time: Long, val event: NewEvent? = null)
+
+    fun encode(l: List<Msg>): String = org.json.JSONArray(l.map { m ->
+        org.json.JSONObject().put("id", m.id).put("text", m.text).put("time", m.time).apply {
+            m.event?.let { e ->
+                put("event", org.json.JSONObject().put("title", e.title).put("description", e.description).put("start", e.start)
+                    .put("allDay", e.allDay).apply { e.end?.let { put("end", it) } })
+            }
+        }
+    }).toString()
     fun decode(s: String): List<Msg> = runCatching {
         val a = org.json.JSONArray(s)
-        (0 until a.length()).map { a.getJSONObject(it) }.map { Msg(it.getString("id"), it.optString("text"), it.optLong("time")) }
+        (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
+            Msg(o.getString("id"), o.optString("text"), o.optLong("time"), o.optJSONObject("event")?.let { e ->
+                NewEvent(e.optString("title"), e.optString("description"), e.optLong("start"),
+                    if (e.has("end") && !e.isNull("end")) e.optLong("end") else null, e.optBoolean("allDay"))
+            })
+        }
     }.getOrDefault(emptyList())
 }
 

@@ -285,7 +285,7 @@ object CompanionSync {
         val look = d.currentFronts().firstNotNullOfOrNull { d.appearance[it.subjectId] }?.copy(wallpaper = null)
         return Snapshot(
             d.systemName.ifBlank { "Sistema" }, c.name, System.currentTimeMillis(), front, notices, events, people, safety, body, history,
-            canMessage = p.messages, appearance = look?.let { AppearanceJson.encode(it).toString() },
+            canMessage = p.messages, canAddEvents = p.calendar && p.calendarAdd, appearance = look?.let { AppearanceJson.encode(it).toString() },
             mediaKey = d.mediaKey, push = Push.endpoint(ctx),
         )
     }
@@ -309,7 +309,8 @@ object CompanionInbox {
     private const val NOW = "companion-inbox-now"
 
     /** Quem precisa ser conferido: quem pode mandar recado, ou quem ainda não contou o endereço de aviso. */
-    private fun targets(d: AppData) = d.companions.filter { it.perms.messages || Prefs.companionPush(it.id) == null }
+    private fun targets(d: AppData) = d.companions.filter { it.perms.messages || it.canAddEvents() || Prefs.companionPush(it.id) == null }
+    private fun CompanionProfile.canAddEvents() = perms.calendar && perms.calendarAdd
 
     fun schedule(ctx: Context, replace: Boolean = false) {
         val wm = WorkManager.getInstance(ctx)
@@ -377,6 +378,8 @@ object CompanionInbox {
         val fb = CompanionSync.client(cloud)
         val known = d.companionMessages.map { it.id }.toSet()
         val fresh = mutableListOf<CompanionMessage>()
+        val newEvents = mutableListOf<CalEvent>()
+        val knownEvents = d.events.map { it.id }.toSet()
         var newPush = false
         for (c in targets(d)) {
             val raws = mutableListOf<String>()
@@ -384,11 +387,23 @@ object CompanionInbox {
                 val raw = runCatching { fb.get(Inbox.path(c.shareId, c.key, slot)) }.getOrNull() ?: break
                 raws += raw
                 val o = JSONObject(raw)
-                if (!c.perms.messages) continue
+                if (!c.perms.messages && !c.canAddEvents()) continue
                 val plain = ShareCrypto.open(o.optString("data"), c.key) ?: continue
                 Inbox.decode(plain).forEach { m ->
                     val id = c.id + ":" + m.id
-                    if (id !in known) fresh += CompanionMessage(id, c.id, m.text, m.time)
+                    if (id in known) return@forEach
+                    val ev = m.event
+                    if (ev != null) {
+                        if (!c.canAddEvents()) return@forEach
+                        // Entra na agenda e fica registrado nos recados ("Ana adicionou…").
+                        val eid = "c-" + c.id + "-" + m.id
+                        if (eid !in knownEvents && ev.title.isNotBlank()) newEvents += CalEvent(
+                            eid, ev.title.take(200),
+                            (ev.description.take(2000) + "\n\nAdicionado por ${c.name} (companion)").trim(),
+                            ev.start, ev.end?.takeIf { it >= ev.start }, ev.allDay,
+                        )
+                        fresh += CompanionMessage(id, c.id, m.text.ifBlank { "Adicionou na agenda: ${ev.title}" }, m.time)
+                    } else if (c.perms.messages) fresh += CompanionMessage(id, c.id, m.text, m.time)
                 }
             }
             val push = CompanionInbox.newestPush(c) { raws.getOrNull(it) }
@@ -399,6 +414,7 @@ object CompanionInbox {
             }
         }
         if (newPush) schedule(ctx, replace = true) // talvez nem precise mais conferir alguns
+        if (newEvents.isNotEmpty()) Store.addEvents(newEvents)
         if (fresh.isNotEmpty()) {
             Store.addCompanionMessages(fresh)
             fresh.groupBy { it.companionId }.forEach { (cid, l) ->

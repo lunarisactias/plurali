@@ -116,7 +116,7 @@ object Json {
                 .put("perms", JSONObject()
                     .put("messages", p.messages)
                     .put("front", p.front).put("frontStatus", p.frontStatus).put("customFronts", p.customFronts)
-                    .put("notices", p.notices).put("calendar", p.calendar).put("people", p.people)
+                    .put("notices", p.notices).put("calendar", p.calendar).put("calendarAdd", p.calendarAdd).put("people", p.people)
                     .put("memberIds", p.memberIds?.ja { it } ?: JSONObject.NULL)
                     .put("avatars", p.avatars).put("pronouns", p.pronouns).put("roles", p.roles).put("description", p.description)
                     .put("comfort", p.comfort).put("likes", p.likes).put("birthday", p.birthday).put("wishlist", p.wishlist)
@@ -286,7 +286,7 @@ object Json {
                         messages = p.optBoolean("messages", d.messages),
                         front = p.optBoolean("front", d.front), frontStatus = p.optBoolean("frontStatus", d.frontStatus),
                         customFronts = p.optBoolean("customFronts", d.customFronts), notices = p.optBoolean("notices", d.notices),
-                        calendar = p.optBoolean("calendar", d.calendar), people = p.optBoolean("people", d.people),
+                        calendar = p.optBoolean("calendar", d.calendar), calendarAdd = p.optBoolean("calendarAdd", d.calendarAdd), people = p.optBoolean("people", d.people),
                         memberIds = if (p.has("memberIds") && !p.isNull("memberIds")) p.strs("memberIds") else null,
                         avatars = p.optBoolean("avatars", d.avatars), pronouns = p.optBoolean("pronouns", d.pronouns),
                         roles = p.optBoolean("roles", d.roles), description = p.optBoolean("description", d.description),

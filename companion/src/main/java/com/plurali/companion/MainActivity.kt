@@ -16,6 +16,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -342,7 +344,7 @@ private fun SystemScreen(f: Followed, all: List<Followed>, onSelect: (String) ->
             else when (tab) {
                 "front" -> frontItems(s, now) { id -> s.people?.find { it.id == id }?.let { person = it } }
                 "notices" -> noticeItems(s, now)
-                "calendar" -> calendarItems(s)
+                "calendar" -> calendarItems(s, f)
                 "people" -> peopleItems(s) { person = it }
                 else -> moreItems(s, now, ctx)
             }
@@ -439,36 +441,196 @@ private fun androidx.compose.foundation.lazy.LazyListScope.noticeItems(s: Snapsh
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.calendarItems(s: Snapshot) {
+private fun androidx.compose.foundation.lazy.LazyListScope.calendarItems(s: Snapshot, f: Followed) {
+    item { CalendarMonth(s, f) }
+}
+
+/** Agenda completa: o mês em grade (passado e futuro), os eventos do dia escolhido e, se liberado, "+ Evento". */
+@Composable
+private fun CalendarMonth(s: Snapshot, f: Followed) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val events = s.events.orEmpty()
     val today = LocalDate.now()
-    val days = (0..60).map { today.plusDays(it.toLong()) }.mapNotNull { d ->
-        val evs = events.filter { it.occursOn(d) }
-        if (evs.isEmpty()) null else d to evs
-    }
-    item { Header("Próximos 60 dias") }
-    if (days.isEmpty()) item { Hint("Nada marcado nos próximos 60 dias.") }
-    days.forEach { (d, evs) ->
-        item {
-            Text(
-                (if (d == today) "Hoje · " else if (d == today.plusDays(1)) "Amanhã · " else "") +
-                    d.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", ptBR)),
-                color = Gold, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp),
-            )
+    var month by remember { mutableStateOf(java.time.YearMonth.now()) }
+    var sel by remember { mutableStateOf(today) }
+    var adding by remember { mutableStateOf(false) }
+    var sent by remember { mutableStateOf<String?>(null) }
+    val ui = LocalUi.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.fillMaxWidth()
+                .themedCard(ui, MaterialTheme.colorScheme.surfaceContainer, null, MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.onSurface)
+                .padding(start = 8.dp, end = 8.dp, top = 6.dp + ui.cardTopExtra, bottom = 10.dp + ui.cardBottomExtra),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { month = month.minusMonths(1) }) { Icon(Icons.Filled.ChevronLeft, "Mês anterior") }
+                Text(
+                    month.format(DateTimeFormatter.ofPattern("MMMM 'de' yyyy", ptBR)).replaceFirstChar { it.uppercase() },
+                    style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { month = month.plusMonths(1) }) { Icon(Icons.Filled.ChevronRight, "Próximo mês") }
+            }
+            Row {
+                listOf("D", "S", "T", "Q", "Q", "S", "S").forEach {
+                    Text(it, Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = Muted)
+                }
+            }
+            val first = month.atDay(1)
+            val lead = first.dayOfWeek.value % 7 // semana começa no domingo, como no Plurali
+            val gridStart = first.minusDays(lead.toLong())
+            val weeks = (lead + month.lengthOfMonth() + 6) / 7
+            repeat(weeks) { w ->
+                Row {
+                    repeat(7) { k ->
+                        val day = gridStart.plusDays((w * 7 + k).toLong())
+                        val inMonth = day.month == month.month
+                        val dots = events.filter { it.occursOn(day) }
+                        val isSel = day == sel
+                        val shape = RoundedCornerShape(10.dp)
+                        Column(
+                            Modifier.weight(1f).height(48.dp).padding(2.dp).clip(shape)
+                                .background(if (isSel) Gold.copy(alpha = 0.28f) else Color.Transparent)
+                                .border(if (day == today) 1.5.dp else 0.dp, if (day == today) Gold else Color.Transparent, shape)
+                                .clickable { sel = day; if (!inMonth) month = java.time.YearMonth.from(day) },
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                "${day.dayOfMonth}", style = MaterialTheme.typography.bodyMedium,
+                                color = if (inMonth) MaterialTheme.colorScheme.onSurface else Muted.copy(alpha = 0.45f),
+                                fontWeight = if (isSel || day == today) FontWeight.Bold else null,
+                            )
+                            Row(Modifier.height(7.dp).padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                dots.take(3).forEach { e -> Box(Modifier.size(5.dp).clip(CircleShape).background(Color(e.color))) }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        items(evs.size) { i ->
-            val e = evs[i]
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            Text(
+                (if (sel == today) "Hoje · " else if (sel == today.plusDays(1)) "Amanhã · " else "") +
+                    sel.format(DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM", ptBR)),
+                color = Gold, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f),
+            )
+            if (s.canAddEvents) FilledTonalButton(onClick = { adding = true; sent = null }) {
+                Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Evento")
+            }
+        }
+        sent?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (it.startsWith("Erro")) MaterialTheme.colorScheme.error else Muted) }
+        val dayEvents = events.filter { it.occursOn(sel) }
+            .sortedWith(compareBy({ !it.allDay }, { Instant.ofEpochMilli(it.start).atZone(zone).toLocalTime() }))
+        if (dayEvents.isEmpty()) Text("Nada marcado neste dia.", color = Muted, modifier = Modifier.padding(vertical = 8.dp))
+        dayEvents.forEach { e ->
             SpCard(e.color) {
                 Icon(if (e.id.startsWith("bday-")) Icons.Filled.Cake else Icons.Filled.Event, null, tint = Color(e.color))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(e.title, style = MaterialTheme.typography.titleMedium)
-                    Text(if (e.allDay) "Dia todo" else fmtTime(e.start), style = MaterialTheme.typography.bodySmall, color = Muted)
-                    Text(e.who, style = MaterialTheme.typography.bodySmall, color = Pron)
+                    Text(
+                        if (e.allDay) "Dia todo" else fmtTime(e.start) + (e.end?.let { " – " + fmtTime(it) } ?: ""),
+                        style = MaterialTheme.typography.bodySmall, color = Muted,
+                    )
+                    if (e.who.isNotBlank()) Text(e.who, style = MaterialTheme.typography.bodySmall, color = Pron)
                     if (e.description.isNotBlank()) Text(e.description)
                 }
             }
         }
+    }
+    if (adding) AddEventDialog(sel, onDismiss = { adding = false }) { ev ->
+        adding = false
+        sent = "Enviando…"
+        scope.launch {
+            val err = withContext(Dispatchers.IO) { Poller.sendEvent(ctx, f, ev) }
+            sent = if (err == null) "Enviado ✓ Aparece na agenda assim que o Plurali do sistema receber." else "Erro: $err"
+            if (err == null) {
+                // dá um tempo para o Plurali receber e reenviar o pacote, e confere
+                delay(15_000)
+                withContext(Dispatchers.IO) { runCatching { Poller.fetchAll(ctx, notify = false) } }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddEventDialog(day0: LocalDate, onDismiss: () -> Unit, onSave: (Inbox.NewEvent) -> Unit) {
+    var title by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var day by remember { mutableStateOf(day0) }
+    var allDay by remember { mutableStateOf(false) }
+    var start by remember { mutableStateOf(java.time.LocalTime.of(12, 0)) }
+    var end by remember { mutableStateOf<java.time.LocalTime?>(null) }
+    var pickDay by remember { mutableStateOf(false) }
+    var pickTime by remember { mutableStateOf<String?>(null) } // "start" | "end"
+    val tf = DateTimeFormatter.ofPattern("HH:mm")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Novo evento na agenda") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("O quê") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = { pickDay = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Event, null); Spacer(Modifier.width(8.dp))
+                    Text(day.format(DateTimeFormatter.ofPattern("EEE, dd/MM/yyyy", ptBR)))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Dia todo", Modifier.weight(1f))
+                    Switch(allDay, { allDay = it })
+                }
+                if (!allDay) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { pickTime = "start" }, modifier = Modifier.weight(1f)) { Text("Início ${start.format(tf)}") }
+                    OutlinedButton(onClick = { pickTime = "end" }, modifier = Modifier.weight(1f)) { Text(end?.let { "Fim ${it.format(tf)}" } ?: "Sem fim") }
+                }
+                OutlinedTextField(notes, { notes = it }, label = { Text("Detalhes (opcional)") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                Text("O evento vai para a agenda do sistema com o seu nome.", style = MaterialTheme.typography.bodySmall, color = Muted)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = title.isNotBlank(), onClick = {
+                val z = java.time.ZoneId.systemDefault()
+                val s = if (allDay) day.atStartOfDay(z) else day.atTime(start).atZone(z)
+                val e = if (allDay) null else end?.let { t -> day.atTime(t).atZone(z).let { if (t <= start) it.plusDays(1) else it } }
+                onSave(Inbox.NewEvent(title.trim(), notes.trim(), s.toInstant().toEpochMilli(), e?.toInstant()?.toEpochMilli(), allDay))
+            }) { Text("Adicionar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+    if (pickDay) {
+        val st = rememberDatePickerState(initialSelectedDateMillis = day.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(
+            onDismissRequest = { pickDay = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    st.selectedDateMillis?.let { day = Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate() }
+                    pickDay = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { pickDay = false }) { Text("Cancelar") } },
+        ) { DatePicker(st) }
+    }
+    pickTime?.let { which ->
+        val init = if (which == "start") start else (end ?: start.plusHours(1))
+        val st = rememberTimePickerState(init.hour, init.minute, is24Hour = true)
+        AlertDialog(
+            onDismissRequest = { pickTime = null },
+            title = { Text(if (which == "start") "Começa às" else "Termina às") },
+            text = { TimePicker(st) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val t = java.time.LocalTime.of(st.hour, st.minute)
+                    if (which == "start") start = t else end = t
+                    pickTime = null
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                Row {
+                    if (which == "end" && end != null) TextButton(onClick = { end = null; pickTime = null }) { Text("Sem fim") }
+                    TextButton(onClick = { pickTime = null }) { Text("Cancelar") }
+                }
+            },
+        )
     }
 }
 

@@ -266,8 +266,19 @@ object Poller {
     }
 
     /** Manda um recado para o sistema (fica num caminho do próprio companion, criptografado). null = deu certo. */
+    fun sendMessage(ctx: Context, f: Followed, text: String): String? =
+        send(ctx, f, Inbox.Msg(java.util.UUID.randomUUID().toString(), text, System.currentTimeMillis()))
+
+    /** Pede para pôr um evento na agenda do sistema. O texto é um resumo (versões antigas do Plurali mostram como recado). */
+    fun sendEvent(ctx: Context, f: Followed, e: Inbox.NewEvent): String? {
+        val z = java.time.ZoneId.systemDefault()
+        val day = java.time.format.DateTimeFormatter.ofPattern("dd/MM").format(java.time.Instant.ofEpochMilli(e.start).atZone(z))
+        val time = if (e.allDay) "" else " às " + java.time.format.DateTimeFormatter.ofPattern("HH:mm").format(java.time.Instant.ofEpochMilli(e.start).atZone(z))
+        return send(ctx, f, Inbox.Msg(java.util.UUID.randomUUID().toString(), "📅 Adicionou na agenda: ${e.title} ($day$time)", System.currentTimeMillis(), e))
+    }
+
     @Synchronized
-    fun sendMessage(ctx: Context, f: Followed, text: String): String? = try {
+    private fun send(ctx: Context, f: Followed, msg: Inbox.Msg): String? = try {
         val inv = f.invite
         val fb = client(inv)
         val slot = mySlot(fb, inv)
@@ -275,7 +286,7 @@ object Poller {
         else {
             val (path, cur) = slot
             val old = cur?.let { ShareCrypto.open(it.optString("data"), inv.key) }?.let { Inbox.decode(it) }.orEmpty()
-            val list = (old + Inbox.Msg(java.util.UUID.randomUUID().toString(), text, System.currentTimeMillis())).takeLast(50)
+            val list = (old + msg).takeLast(50)
             val mine = myAddress(ctx, f)
             writeSlot(fb, inv, path, list, mine)
             ctx.getSharedPreferences("companion", Context.MODE_PRIVATE).edit().putString(publishedKey(f), mine ?: "").apply()

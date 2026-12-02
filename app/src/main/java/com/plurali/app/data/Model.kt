@@ -261,6 +261,7 @@ data class CompanionPerms(
     val customFronts: Boolean = true,
     val notices: Boolean = true,
     val calendar: Boolean = true,
+    val calendarAdd: Boolean = true, // pode pôr eventos na agenda (só vale com o calendário liberado)
     val people: Boolean = true,
     val memberIds: List<String>? = null,
     val avatars: Boolean = true,

@@ -328,6 +328,7 @@ object Store {
 
     // ---------- calendário ----------
     fun upsertEvent(e: CalEvent) = update { it.copy(events = it.events.upsert(e) { x -> x.id }) }
+    fun addEvents(l: List<CalEvent>) = update { d -> val known = d.events.map { it.id }.toSet(); d.copy(events = d.events + l.filter { it.id !in known }) }
     fun deleteEvent(id: String) = update { d -> d.copy(events = d.events.filterNot { it.id == id }) }
 
     // ---------- corpo ----------
