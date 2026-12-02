@@ -321,11 +321,13 @@ data class MedTake(
     val byId: String?, val byName: String, val skipped: Boolean = false,
 )
 
-/** Tarefa da casa / rotina. repeat: none | daily | weekly | monthly. */
+/** Tarefa da casa / rotina. repeat: none | daily | weekly | monthly.
+ *  ownerId null = tarefa do sistema (todos veem); preenchido = tarefa individual, só essa pessoa vê. */
 data class TaskItem(
     val id: String, val title: String, val notes: String = "", val assigneeId: String? = null, val due: Long? = null,
     val repeat: String = "none", val doneAt: Long? = null, val doneById: String? = null,
     val createdAt: Long = System.currentTimeMillis(), val createdById: String? = null,
+    val ownerId: String? = null,
 )
 
 /** Página do diário do sistema (texto formatado e fotos). */

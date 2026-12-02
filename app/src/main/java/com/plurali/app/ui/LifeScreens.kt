@@ -196,7 +196,7 @@ fun FrontNoteDialog(d: AppData, who: Who, onDismiss: () -> Unit) {
 fun AppData.hasNewsFor(me: String, since: Long): Boolean =
     unreadFor(me) > 0 || pendingNotesFor(me).isNotEmpty() ||
         fronts.any { it.start > since && it.subjectId != me } || notices.any { it.time > since } ||
-        diary.any { it.time > since && it.authorId != me } || tasks.any { (it.doneAt ?: 0) > since && it.doneById != me } ||
+        diary.any { it.time > since && it.authorId != me } || tasks.any { (it.doneAt ?: 0) > since && it.doneById != me && (it.ownerId == null || it.ownerId == me) } ||
         medTakes.any { it.takenAt > since && it.byId != me } || companionMessages.any { it.time > since }
 
 @Composable
@@ -266,7 +266,7 @@ fun MissedScreen(nav: NavHostController) {
                 item { SectionHeader("No diário") }
                 items(di, key = { "d" + it.id }) { e -> MissedRow(Icons.Filled.MenuBook, memberName(d, e.authorId), Rich.strip(e.text).ifBlank { "(fotos)" }) { nav.go("diary") } }
             }
-            val td = d.tasks.filter { (it.doneAt ?: 0) > since && it.doneById != me }
+            val td = d.tasks.filter { (it.doneAt ?: 0) > since && it.doneById != me && who.canSeeTask(it) }
             val mine = d.tasks.filter { it.doneAt == null && me != null && it.assigneeId == me }
             if (td.isNotEmpty() || mine.isNotEmpty()) {
                 any = true
@@ -486,55 +486,108 @@ fun TasksScreen(nav: NavHostController) {
     var showDone by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf<TaskItem?>(null) }
     var completing by remember { mutableStateOf<TaskItem?>(null) }
+    // Quem é "eu" para as tarefas individuais: a pessoa logada (ou, sem logins, quem está no front).
+    val me = actorId(d, who)
+    val hasPersonal = who.meId != null || who is Who.Open
+    val visible = d.tasks.filter { who.canSeeTask(it) }
+    fun pick(l: List<TaskItem>) = if (showDone) l.filter { it.doneAt != null }.sortedByDescending { it.doneAt }
+        else l.filter { it.doneAt == null }.sortedWith(compareBy({ it.due ?: Long.MAX_VALUE }, { it.createdAt }))
+    val systemList = pick(visible.filter { it.ownerId == null })
+    val personalList = pick(visible.filter { it.ownerId != null })
     ScreenScaffold(
         "Tarefas", onBack = { nav.popBackStack() },
-        fab = { if (who.canWrite) ExtendedFloatingActionButton(onClick = { edit = TaskItem(newId(), "", createdById = actorId(d, who)) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Tarefa") }) },
+        fab = { if (who.canWrite) ExtendedFloatingActionButton(onClick = { edit = TaskItem(newId(), "", createdById = me) }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Tarefa") }) },
     ) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!showDone, { showDone = false }, label = { Text("A fazer (${d.tasks.count { it.doneAt == null }})") })
+                    FilterChip(!showDone, { showDone = false }, label = { Text("A fazer (${visible.count { it.doneAt == null }})") })
                     FilterChip(showDone, { showDone = true }, label = { Text("Feitas") })
                 }
             }
-            val list = if (showDone) d.tasks.filter { it.doneAt != null }.sortedByDescending { it.doneAt }
-            else d.tasks.filter { it.doneAt == null }.sortedWith(compareBy({ it.due ?: Long.MAX_VALUE }, { it.createdAt }))
-            if (list.isEmpty()) item { EmptyHint(if (showDone) "Nada feito ainda." else "Nenhuma tarefa. Toque em “Tarefa” para criar (contas, limpeza, estudos…).") }
-            items(list, key = { it.id }) { t ->
-                val overdue = t.doneAt == null && t.due != null && dayOf(t.due) < LocalDate.now()
-                SpRow(d.members.find { it.id == t.assigneeId }?.color ?: 0xFF90A4AE, Modifier.fillMaxWidth(), onClick = if (who.canWrite) ({ edit = t }) else null) {
-                    Checkbox(t.doneAt != null, { checked ->
-                        if (!who.canWrite) return@Checkbox
-                        if (checked) completing = t else Store.reopenTask(t.id)
-                    })
-                    Column(Modifier.weight(1f)) {
-                        Text(t.title, style = MaterialTheme.typography.titleSmall)
-                        val info = buildList {
-                            t.assigneeId?.let { add("Para ${memberName(d, it)}") }
-                            t.due?.let { add((if (overdue) "Atrasada · " else "Até ") + fmtDate(dayOf(it))) }
-                            if (t.repeat != "none") add(when (t.repeat) { "daily" -> "todo dia"; "weekly" -> "toda semana"; else -> "todo mês" })
-                        }.joinToString(" · ")
-                        if (t.doneAt != null) Text("✓ Feita por ${memberName(d, t.doneById)} · ${fmtWhen(t.doneAt, now)}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF66BB6A))
-                        else if (info.isNotBlank()) Text(info, style = MaterialTheme.typography.bodySmall, color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (t.notes.isNotBlank()) Text(t.notes, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            item(key = "h-sys") {
+                TaskSectionHeader("Tarefas do sistema", "Todo mundo vê e qualquer pessoa pode fazer.",
+                    onAdd = if (who.canWrite) ({ edit = TaskItem(newId(), "", createdById = me) }) else null)
+            }
+            if (systemList.isEmpty()) item(key = "e-sys") { EmptyHint(if (showDone) "Nada feito ainda." else "Nenhuma tarefa do sistema (contas, limpeza, compras…).") }
+            items(systemList, key = { it.id }) { t ->
+                TaskRow(d, t, who, now, onEdit = { edit = t }, onComplete = { completing = t })
+            }
+            if (hasPersonal) {
+                item(key = "h-me") {
+                    Column(Modifier.padding(top = 8.dp)) {
+                        TaskSectionHeader("Tarefas individuais",
+                            if (who.meId != null) "Só você vê." else "Cada uma é de uma pessoa. Com logins ligados, só ela vê.",
+                            onAdd = if (who.canWrite && me != null) ({ edit = TaskItem(newId(), "", createdById = me, ownerId = me) }) else null)
                     }
-                    if (t.repeat != "none") Icon(Icons.Filled.Repeat, "Repete", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (personalList.isEmpty()) item(key = "e-me") { EmptyHint(if (showDone) "Nada feito ainda." else "Nenhuma tarefa sua (estudos, consultas, lembretes…).") }
+                items(personalList, key = { it.id }) { t ->
+                    // Individual: quem faz é a dona, então conclui direto.
+                    TaskRow(d, t, who, now, onEdit = { edit = t }, onComplete = { Store.completeTask(t.id, t.ownerId) })
                 }
             }
             item { Spacer(Modifier.height(80.dp)) }
         }
     }
     completing?.let { t ->
-        PersonPickDialog(d, "Quem fez “${t.title}”?", actorId(d, who), allowNone = "Sistema", onDismiss = { completing = null }) { id ->
+        PersonPickDialog(d, "Quem fez “${t.title}”?", me, allowNone = "Sistema", onDismiss = { completing = null }) { id ->
             Store.completeTask(t.id, id); completing = null
         }
     }
-    edit?.let { t0 -> TaskEditDialog(d, t0, isNew = d.tasks.none { it.id == t0.id }) { edit = null } }
+    edit?.let { t0 ->
+        val owner = t0.ownerId ?: me
+        // Escolha "do sistema / só eu" só quando há uma pessoa dona possível (não no login do sistema).
+        val personalLabel = when {
+            !hasPersonal || owner == null -> null
+            who.meId != null -> "Só eu"
+            else -> "Só ${memberName(d, owner)}"
+        }
+        TaskEditDialog(d, t0, isNew = d.tasks.none { it.id == t0.id }, owner = owner, personalLabel = personalLabel) { edit = null }
+    }
+}
+
+@Composable
+private fun TaskSectionHeader(title: String, hint: String, onAdd: (() -> Unit)?) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            SectionHeader(title)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onAdd != null) IconButton(onClick = onAdd) { Icon(Icons.Filled.Add, "Nova tarefa em $title") }
+    }
+}
+
+@Composable
+private fun TaskRow(d: AppData, t: TaskItem, who: Who, now: Long, onEdit: () -> Unit, onComplete: () -> Unit) {
+    val canEdit = who.canEditTask(t)
+    val overdue = t.doneAt == null && t.due != null && dayOf(t.due) < LocalDate.now()
+    val color = (t.ownerId ?: t.assigneeId)?.let { id -> d.members.find { it.id == id }?.color } ?: 0xFF90A4AE
+    SpRow(color, Modifier.fillMaxWidth(), onClick = if (canEdit) onEdit else null) {
+        Checkbox(t.doneAt != null, { checked ->
+            if (!canEdit) return@Checkbox
+            if (checked) onComplete() else Store.reopenTask(t.id)
+        })
+        Column(Modifier.weight(1f)) {
+            Text(t.title, style = MaterialTheme.typography.titleSmall)
+            val info = buildList {
+                // Sem logins todo mundo vê as individuais: mostra de quem é.
+                if (t.ownerId != null && who.meId == null) add("De ${memberName(d, t.ownerId)}")
+                t.assigneeId?.let { add("Para ${memberName(d, it)}") }
+                t.due?.let { add((if (overdue) "Atrasada · " else "Até ") + fmtDate(dayOf(it))) }
+                if (t.repeat != "none") add(when (t.repeat) { "daily" -> "todo dia"; "weekly" -> "toda semana"; else -> "todo mês" })
+            }.joinToString(" · ")
+            if (t.doneAt != null) Text("✓ Feita por ${memberName(d, t.doneById)} · ${fmtWhen(t.doneAt, now)}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF66BB6A))
+            else if (info.isNotBlank()) Text(info, style = MaterialTheme.typography.bodySmall, color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (t.notes.isNotBlank()) Text(t.notes, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (t.repeat != "none") Icon(Icons.Filled.Repeat, "Repete", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TaskEditDialog(d: AppData, t0: TaskItem, isNew: Boolean, onClose: () -> Unit) {
+private fun TaskEditDialog(d: AppData, t0: TaskItem, isNew: Boolean, owner: String?, personalLabel: String?, onClose: () -> Unit) {
     var t by remember { mutableStateOf(t0) }
     var pickWho by remember { mutableStateOf(false) }
     var pickDue by remember { mutableStateOf(false) }
@@ -545,7 +598,14 @@ private fun TaskEditDialog(d: AppData, t0: TaskItem, isNew: Boolean, onClose: ()
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(t.title, { t = t.copy(title = it) }, label = { Text("O que fazer") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(t.notes, { t = t.copy(notes = it) }, label = { Text("Detalhes") }, minLines = 2, modifier = Modifier.fillMaxWidth())
-                OutlinedButton(onClick = { pickWho = true }, modifier = Modifier.fillMaxWidth()) {
+                if (personalLabel != null) {
+                    Text("Quem vê", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(t.ownerId == null, { t = t.copy(ownerId = null) }, label = { Text("Todo o sistema") }, leadingIcon = { Icon(Icons.Filled.Groups, null, Modifier.size(18.dp)) })
+                        FilterChip(t.ownerId != null, { t = t.copy(ownerId = owner, assigneeId = null) }, label = { Text(personalLabel) }, leadingIcon = { Icon(Icons.Filled.Lock, null, Modifier.size(18.dp)) })
+                    }
+                }
+                if (t.ownerId == null) OutlinedButton(onClick = { pickWho = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Filled.Person, null); Spacer(Modifier.width(8.dp)); Text(t.assigneeId?.let { "Para ${memberName(d, it)}" } ?: "Para qualquer pessoa")
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {

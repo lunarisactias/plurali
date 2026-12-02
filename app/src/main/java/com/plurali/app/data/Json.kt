@@ -141,6 +141,7 @@ object Json {
         .put("tasks", d.tasks.ja { t ->
             JSONObject().put("id", t.id).put("title", t.title).put("notes", t.notes).putN("assigneeId", t.assigneeId).putN("due", t.due)
                 .put("repeat", t.repeat).putN("doneAt", t.doneAt).putN("doneById", t.doneById).put("createdAt", t.createdAt).putN("createdById", t.createdById)
+                .putN("ownerId", t.ownerId)
         })
         .put("diary", d.diary.ja { e ->
             JSONObject().put("id", e.id).putN("authorId", e.authorId).put("time", e.time).put("text", e.text).put("images", e.images.ja { it })
@@ -313,7 +314,7 @@ object Json {
             medTakes = o.arr("medTakes") { MedTake(it.s("id"), it.s("medId"), it.optLong("slot"), it.optLong("takenAt"), it.sN("byId"), it.s("byName"), it.optBoolean("skipped")) },
             tasks = o.arr("tasks") {
                 TaskItem(it.s("id"), it.s("title"), it.s("notes"), it.sN("assigneeId"), it.lN("due"), it.s("repeat").ifBlank { "none" },
-                    it.lN("doneAt"), it.sN("doneById"), it.optLong("createdAt"), it.sN("createdById"))
+                    it.lN("doneAt"), it.sN("doneById"), it.optLong("createdAt"), it.sN("createdById"), it.sN("ownerId"))
             },
             diary = o.arr("diary") { DiaryEntry(it.s("id"), it.sN("authorId"), it.optLong("time"), it.s("text"), it.strs("images")) },
             companionMessages = o.arr("companionMessages") { CompanionMessage(it.s("id"), it.s("companionId"), it.s("text"), it.optLong("time"), it.optBoolean("read")) },

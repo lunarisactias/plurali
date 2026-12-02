@@ -43,6 +43,10 @@ val Who.meId: String? get() = (this as? Who.Member)?.id
 fun Who.canEditMember(id: String) = isAdmin || meId == id
 /** Notas e wishlist: só a própria pessoa e o sistema. */
 fun Who.canSeePrivateOf(id: String) = isAdmin || meId == id
+/** Tarefa do sistema: todos veem. Individual: só a dona (ou tudo no modo sem logins). */
+fun Who.canSeeTask(t: TaskItem) = t.ownerId == null || this is Who.Open || meId == t.ownerId
+/** Editar/concluir: do sistema, quem pode escrever; individual, só a dona. */
+fun Who.canEditTask(t: TaskItem) = canWrite && canSeeTask(t)
 /** Conversas são privadas: só participantes (ou tudo no modo sem logins). */
 fun Who.canSeeChat(c: Chat) = this is Who.Open || (meId != null && meId in c.memberIds)
 
